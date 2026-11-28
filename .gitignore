@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 .DS_Store
+
+# Market data is downloaded by data/download.py, never committed
+data/raw/
+data/parquet/
+*.zip
+*.parquet
