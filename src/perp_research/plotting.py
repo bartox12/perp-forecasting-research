@@ -1,0 +1,77 @@
+"""Static figures for the README (PNG, light background)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")  # no screen needed
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Categorical slots in fixed order (validated palette), plus text and grid inks.
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+TEXT, TEXT_2, GRID = "#191919", "#666666", "#e6e6e6"
+
+plt.rcParams.update(
+    {
+        "font.size": 10,
+        "axes.edgecolor": GRID,
+        "axes.labelcolor": TEXT_2,
+        "xtick.color": TEXT_2,
+        "ytick.color": TEXT_2,
+        "axes.titlecolor": TEXT,
+        "axes.titlesize": 11,
+        "axes.titleweight": "bold",
+        "axes.titlelocation": "left",
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "axes.grid.axis": "y",
+        "grid.color": GRID,
+        "grid.linewidth": 0.8,
+        "figure.dpi": 150,
+    }
+)
+
+
+def plot_buckets(buckets: list[dict], path: Path) -> None:
+    """Mean next-8h return per funding bucket, with +-2 standard errors."""
+    labels = [b["bucket"].split(": ", 1)[1] for b in buckets]
+    mean = np.array([b["next_return_bps_mean"] for b in buckets])
+    se = np.array([b["next_return_bps_se"] for b in buckets])
+    x = np.arange(len(buckets))
+
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    ax.bar(x, mean, width=0.55, color=SERIES[0], zorder=2)
+    ax.errorbar(x, mean, yerr=2 * se, fmt="none", ecolor=TEXT_2, elinewidth=1, capsize=3, zorder=3)
+    ax.axhline(0, color=TEXT_2, linewidth=0.8, zorder=1)
+    ax.set_xticks(x, [f"{lab}\nn={b['n']:,}" for lab, b in zip(labels, buckets)], fontsize=8)
+    ax.set_xlabel("funding rate at the event")
+    ax.set_ylabel("next 8 h return (bp)")
+    ax.set_title("Next 8 h BTCUSDT return by funding bucket, 2020-2026 (mean, ±2 s.e.)")
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def plot_cumulative(times: np.ndarray, paths: dict[str, np.ndarray], path: Path) -> None:
+    """Cumulative net log return of several strategies, legend plus a label at each line's end."""
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    for color, (name, values) in zip(SERIES, paths.items()):
+        ax.plot(times, values, color=color, linewidth=1.6, label=name)
+        ax.annotate(
+            f"{values[-1]:+.2f}", (times[-1], values[-1]), xytext=(4, 0), textcoords="offset points",
+            va="center", fontsize=8, color=TEXT,
+        )
+    ax.axhline(0, color=TEXT_2, linewidth=0.8)
+    ax.set_ylabel("cumulative log return, net")
+    ax.set_title("Out-of-sample trading, after fees and funding (2023-06 to 2026-10)")
+    ax.legend(frameon=False, fontsize=8, loc="upper left")
+    ax.margins(x=0.06)
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
+    plt.close(fig)
