@@ -1,6 +1,6 @@
 """Sanity-check one day of aggTrades with DuckDB, including a cross-check against 1m klines.
 
-    uv run python data/check_data.py --symbol BTCUSDT --day 2026-11-26
+    uv run python data/check_data.py --start 2026-11-26 --end 2026-11-26 --verbose
 
 Klines are built by Binance from individual trades, independently of the
 aggTrades file. Comparing the two tells us whether trades are missing and
@@ -13,7 +13,9 @@ while we put all of it in the earlier one. So we require exact agreement on
 daily totals, and per minute we require every shortfall to be explained by
 such a straddling trade.
 
-Exits with code 1 if any CHECK fails. INFO lines are reported, not judged.
+Prints one line per day, or every check with --verbose (and always for a
+failing day). Exits with code 1 if any CHECK fails. INFO lines are reported,
+not judged.
 """
 
 from __future__ import annotations
@@ -125,40 +127,39 @@ def close(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-6 * max(1.0, abs(a))
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--symbol", default="BTCUSDT")
-    parser.add_argument("--day", type=date.fromisoformat, required=True)
-    args = parser.parse_args()
-
+def check_day(symbol: str, day: date, verbose: bool) -> int:
+    """Run all checks for one day. Returns the number of failed checks."""
     con = duckdb.connect()
     for dataset, view in [("aggTrades", "trades"), ("klines", "klines")]:
-        path = parquet_path(PARQUET_DIR, dataset, args.symbol, args.day)
+        path = parquet_path(PARQUET_DIR, dataset, symbol, day)
         if not path.exists():
-            sys.exit(f"missing {path}, run data/download.py first")
+            print(f"{day}  MISSING {path.name} for {dataset}, run data/download.py first")
+            return 1
         con.execute(f"CREATE VIEW {view} AS SELECT * FROM read_parquet('{path}')")
 
+    lines: list[str] = []
     failures = 0
 
     def check(name: str, ok: bool, detail: object) -> None:
         nonlocal failures
         failures += not ok
-        print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
+        lines.append(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
 
-    print(f"=== {args.symbol} {args.day} summary ===")
-    for name, value in query_one_row(con, SUMMARY_SQL).items():
-        print(f"{name:>24}: {value}")
+    lines.append(f"=== {symbol} {day} summary ===")
+    summary = query_one_row(con, SUMMARY_SQL)
+    for name, value in summary.items():
+        lines.append(f"{name:>24}: {value}")
 
-    print("\n=== integrity checks (number of bad rows) ===")
-    params = {"day_start": args.day, "day_end": args.day + timedelta(days=1)}
+    lines.append("\n=== integrity checks (number of bad rows) ===")
+    params = {"day_start": day, "day_end": day + timedelta(days=1)}
     for name, sql in INTEGRITY_CHECKS.items():
         used = {k: v for k, v in params.items() if f"${k}" in sql}
         (bad,) = query_one_row(con, sql, used).values()
         check(name, bad == 0, bad)
     (fill_gaps,) = query_one_row(con, FILL_ID_GAPS_SQL).values()
-    print(f"INFO  gaps in underlying fill ids: {fill_gaps}")
+    lines.append(f"INFO  gaps in underlying fill ids: {fill_gaps}")
 
-    print("\n=== cross-check against Binance 1m klines ===")
+    lines.append("\n=== cross-check against Binance 1m klines ===")
     t = query_one_row(con, DAILY_TOTALS_SQL)
     check("same minutes covered", t["kline_minutes"] == t["trade_minutes"],
           f"{t['kline_minutes']} kline vs {t['trade_minutes']} trade minutes")
@@ -169,12 +170,32 @@ def main() -> None:
           f"{t['kline_taker_buy']:.3f} vs {t['trade_taker_buy']:.3f}")
 
     m = query_one_row(con, PER_MINUTE_SQL)
-    print(f"INFO  minutes where volume differs: {m['minutes_with_volume_diff']}")
-    print(f"INFO  volume landing in a neighbouring minute: {m['volume_in_wrong_minute']} "
-          f"({100 * m['volume_in_wrong_minute'] / t['kline_volume']:.4f}% of the day)")
+    shifted_pct = 100 * m["volume_in_wrong_minute"] / t["kline_volume"]
+    lines.append(f"INFO  minutes where volume differs: {m['minutes_with_volume_diff']}")
+    lines.append(f"INFO  volume landing in a neighbouring minute: {m['volume_in_wrong_minute']} "
+                 f"({shifted_pct:.4f}% of the day)")
     check("every per-minute shortfall explained by a boundary-straddling agg trade",
           m["unexplained_minutes"] == 0, f"{m['unexplained_minutes']} unexplained")
 
+    if verbose or failures:
+        print("\n".join(lines) + "\n")
+    else:
+        print(f"{day}  PASS  {summary['n_agg_trades']:>9,} agg trades  "
+              f"{summary['volume_base']:>11,.1f} BTC  fill-id gaps {fill_gaps:>4}  "
+              f"shifted {shifted_pct:.4f}%")
+    return failures
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--symbol", default="BTCUSDT")
+    parser.add_argument("--start", type=date.fromisoformat, required=True)
+    parser.add_argument("--end", type=date.fromisoformat, required=True)
+    parser.add_argument("--verbose", action="store_true", help="print every check for every day")
+    args = parser.parse_args()
+
+    days = [args.start + timedelta(days=i) for i in range((args.end - args.start).days + 1)]
+    failures = sum(check_day(args.symbol, day, args.verbose) for day in days)
     print("\nALL CHECKS PASSED" if failures == 0 else f"\n{failures} CHECK(S) FAILED")
     sys.exit(1 if failures else 0)
 
