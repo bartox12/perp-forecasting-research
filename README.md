@@ -79,6 +79,22 @@ for information only. Confirming both points fully would need the individual `tr
 Fill-id gaps are 4,000 to 11,000 per day until 2026-11-15 and 280 to 1,000 per day from 2026-11-16 on.
 They never break the volume match, so they are ids without public trades. The cause of the drop is unknown.
 
+## Evaluation framework
+
+Every experiment goes through the same code in `src/perp_research/`:
+
+| Piece | What it does | Why |
+|-------|--------------|-----|
+| `validation.walk_forward` | Expanding-window walk-forward. Training samples whose target ends after the test block starts are purged, plus an optional extra gap | an 8 h target sampled every hour overlaps the test period by up to 8 h; without purging the model trains on test prices |
+| `leakage.assert_no_lookahead` | Computes features on all data and on data cut at time c; rows up to c must be identical | catches `shift(-1)`, centered windows, full-sample normalisation. Tested on three deliberately leaky features |
+| `baselines` | zero, training mean, last value, AR(p) | a model that does not beat these is a negative result |
+| `costs` | taker fee 5 bps (Binance regular user), half spread, fixed slippage, funding payments | results are reported gross and net |
+| `metrics` | out-of-sample R² against a benchmark, hit rate, annualised Sharpe | |
+
+**Spread assumption.** The BTCUSDT price grid is 0.1 USDT: 51,913,265 of 51,913,308 trades in the 28 days
+are on it (the other 43, all of tiny size, happened within two minutes on 2026-11-21). A one-tick spread
+at about 60,000 USDT is 0.008 bps per side, so the taker fee (5 bps) dominates trading costs.
+
 ## Experiments
 
 *To be filled in as experiments are run.*
