@@ -7,5 +7,6 @@ __pycache__/
 # Market data is downloaded by data/download.py, never committed
 data/raw/
 data/parquet/
+data/derived/
 *.zip
 *.parquet

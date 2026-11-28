@@ -1,4 +1,4 @@
-"""Sanity-check one day of aggTrades with DuckDB, including a cross-check against 1m klines.
+"""Sanity-check days of aggTrades with DuckDB, including a cross-check against 1m klines.
 
     uv run python data/check_data.py --start 2026-11-26 --end 2026-11-26 --verbose
 
@@ -9,9 +9,12 @@ whether we read the aggressor side correctly.
 One known, harmless difference: an aggregated trade merges several fills of
 one taker order but carries a single timestamp. When those fills straddle a
 minute boundary, Binance's kline puts part of the volume in the next minute,
-while we put all of it in the earlier one. So we require exact agreement on
-daily totals, and per minute we require every shortfall to be explained by
-such a straddling trade.
+while we put all of it in the earlier one. So per minute we require every
+shortfall to be explained by such a straddling trade, and daily totals must
+agree to within one part per million (on most days they are identical, on a
+few they differ by thousandths of a BTC; see the README). A dropped trade is
+caught by the agg_trade_id gap check even when it is too small to move the
+daily volume.
 
 Prints one line per day, or every check with --verbose (and always for a
 failing day). Exits with code 1 if any CHECK fails. INFO lines are reported,
@@ -30,6 +33,7 @@ import duckdb
 from perp_research.binance import parquet_path
 
 PARQUET_DIR = Path(__file__).resolve().parent / "parquet"
+DAILY_TOLERANCE = 1e-6  # daily volume may differ from the klines by one part per million
 
 SUMMARY_SQL = """
 SELECT
@@ -78,14 +82,15 @@ FILL_ID_GAPS_SQL = """
     ) WHERE step <> 1
 """
 
+# Volumes are multiples of 0.001 BTC, so we compare them exactly as integers in those units.
 DAILY_TOTALS_SQL = """
 SELECT
     (SELECT count(*) FROM klines)                                   AS kline_minutes,
     (SELECT count(DISTINCT date_trunc('minute', ts)) FROM trades)   AS trade_minutes,
-    (SELECT sum(volume) FROM klines)                                AS kline_volume,
-    (SELECT sum(quantity) FROM trades)                              AS trade_volume,
-    (SELECT sum(taker_buy_volume) FROM klines)                      AS kline_taker_buy,
-    (SELECT sum(quantity) FILTER (WHERE NOT is_buyer_maker) FROM trades) AS trade_taker_buy
+    (SELECT sum(round(volume * 1000)::BIGINT) FROM klines)          AS kline_volume,
+    (SELECT sum(round(quantity * 1000)::BIGINT) FROM trades)        AS trade_volume,
+    (SELECT sum(round(taker_buy_volume * 1000)::BIGINT) FROM klines) AS kline_taker_buy,
+    (SELECT sum(round(quantity * 1000)::BIGINT) FILTER (WHERE NOT is_buyer_maker) FROM trades) AS trade_taker_buy
 """
 
 # Rebuild 1-minute volume from trades and compare with the klines minute by minute.
@@ -120,11 +125,6 @@ def query_one_row(con: duckdb.DuckDBPyConnection, sql: str, params: dict | None 
     cursor = con.execute(sql, params or {})
     names = [column[0] for column in cursor.description]
     return dict(zip(names, cursor.fetchone()))
-
-
-def close(a: float, b: float) -> bool:
-    """Equal up to floating-point rounding of summed decimal quantities."""
-    return abs(a - b) <= 1e-6 * max(1.0, abs(a))
 
 
 def check_day(symbol: str, day: date, verbose: bool) -> int:
@@ -163,14 +163,16 @@ def check_day(symbol: str, day: date, verbose: bool) -> int:
     t = query_one_row(con, DAILY_TOTALS_SQL)
     check("same minutes covered", t["kline_minutes"] == t["trade_minutes"],
           f"{t['kline_minutes']} kline vs {t['trade_minutes']} trade minutes")
-    check("daily volume matches", close(t["kline_volume"], t["trade_volume"]),
-          f"{t['kline_volume']:.3f} vs {t['trade_volume']:.3f}")
-    check("daily taker-buy volume matches (aggressor side read correctly)",
-          close(t["kline_taker_buy"], t["trade_taker_buy"]),
-          f"{t['kline_taker_buy']:.3f} vs {t['trade_taker_buy']:.3f}")
+    # Daily totals: equal to within one part per million of the day's volume.
+    # A dropped trade is caught separately by the agg_trade_id gap check.
+    allowed = DAILY_TOLERANCE * t["kline_volume"]
+    for label, k, tr in [("volume", "kline_volume", "trade_volume"), ("taker-buy volume", "kline_taker_buy", "trade_taker_buy")]:
+        diff = t[k] - t[tr]
+        check(f"daily {label} matches klines within 1 ppm", abs(diff) <= allowed,
+              f"klines - trades = {diff / 1000:+.3f} BTC (allowed {allowed / 1000:.3f})")
 
     m = query_one_row(con, PER_MINUTE_SQL)
-    shifted_pct = 100 * m["volume_in_wrong_minute"] / t["kline_volume"]
+    shifted_pct = 100 * m["volume_in_wrong_minute"] / (t["kline_volume"] / 1000)
     lines.append(f"INFO  minutes where volume differs: {m['minutes_with_volume_diff']}")
     lines.append(f"INFO  volume landing in a neighbouring minute: {m['volume_in_wrong_minute']} "
                  f"({shifted_pct:.4f}% of the day)")
@@ -181,8 +183,8 @@ def check_day(symbol: str, day: date, verbose: bool) -> int:
         print("\n".join(lines) + "\n")
     else:
         print(f"{day}  PASS  {summary['n_agg_trades']:>9,} agg trades  "
-              f"{summary['volume_base']:>11,.1f} BTC  fill-id gaps {fill_gaps:>4}  "
-              f"shifted {shifted_pct:.4f}%")
+              f"{summary['volume_base']:>11,.1f} BTC  daily diff {(t['kline_volume'] - t['trade_volume']) / 1000:+.3f} BTC  "
+              f"fill-id gaps {fill_gaps:>5}  shifted {shifted_pct:.4f}%")
     return failures
 
 

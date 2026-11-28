@@ -8,7 +8,7 @@ including the ones that failed. No result in this README is written before the c
 | # | Hypothesis | Status |
 |---|------------|--------|
 | H1 | The funding rate predicts the next 8 h return | **closed: negative** |
-| H2 | Trade-flow imbalance predicts returns over seconds to minutes, after costs | not started |
+| H2 | Trade-flow imbalance predicts returns over seconds to minutes, after costs | **closed: predictable, not tradable** |
 | H3 | If direction is not predictable after costs: forecast next-period realized volatility instead | not started |
 
 ## Quick start
@@ -28,6 +28,7 @@ uv run python data/check_coverage.py                                   # gaps in
 uv run pytest                                                          # unit tests
 
 uv run python -m perp_research.experiments.h1_funding                  # H1 -> reports/h1_funding.json, figures
+uv run python -m perp_research.experiments.h2_order_flow               # H2 -> reports/h2_order_flow.json, figure
 ```
 
 ## Data
@@ -52,9 +53,9 @@ header against the expected columns, and saves a typed Parquet file to
 
 - no nulls, positive prices and sizes, all timestamps inside the requested UTC day;
 - `agg_trade_id` has no gaps and time never goes backwards;
-- **daily volume and taker-buy volume match Binance's 1-minute klines exactly.** Klines are built
-  by Binance separately, so this means no trades are missing and the aggressor side
-  (`is_buyer_maker`) is read correctly.
+- **daily volume and taker-buy volume match Binance's 1-minute klines to within one part per million**
+  (compared exactly, in units of 0.001 BTC). Klines are built by Binance separately, so this means no
+  trades are missing and the aggressor side (`is_buyer_maker`) is read correctly.
 
 **Finding (BTCUSDT, 2026-11-26).** Daily totals match exactly (134,244.348 BTC traded, 67,517.879 BTC
 taker-buy), but at first 182 of 1,440 minutes did not. The cause: an aggregated trade merges several
@@ -65,7 +66,8 @@ several fills (vs. 41% of minutes overall), the missing volume is smaller than t
 next kline opens exactly at its price; in 80 of the 91 the next minute has exactly the opposite
 difference. In total 12.1 BTC (0.009% of the day) lands in a neighbouring minute. **Decision:** this is
 negligible for 1-minute bars and keep it in mind for second-level features; the check now requires
-exact daily totals and fails on any per-minute shortfall this does not explain. The underlying fill
+daily totals to agree within one part per million and fails on any per-minute shortfall this does not
+explain. The underlying fill
 ids also have 284 single-id gaps, which carry no volume (daily totals still match) and are reported
 for information only. Confirming both points fully would need the individual `trades` files.
 
@@ -73,10 +75,16 @@ for information only. Confirming both points fully would need the individual `tr
 
 | Dataset | Range | Size | Notes |
 |---------|-------|------|-------|
-| `aggTrades` + `klines` 1m | 2026-10-30 to 2026-11-26 (28 days) | 0.28 to 3.7 M agg trades per day | daily totals match klines on every day; volume landing in a neighbouring minute 0.003% to 0.041% per day |
+| `aggTrades` + `klines` 1m | 2026-10-30 to 2026-11-26 (28 days) | 0.28 to 3.7 M agg trades per day | daily volume identical to the klines on 17 days, off by 0.004 to 0.129 BTC (at most 0.5 ppm) on 11; volume landing in a neighbouring minute 0.003% to 0.041% per day |
 | `metrics` | same 28 days | 8,064 snapshots | no missing 5-minute snapshots |
 | `fundingRate` | 2020-01-01 to 2026-10-31 | 7,488 events | all 8 h apart, timestamps within 47 ms of the hour; rate between -0.3% and +0.3%, positive 86% of the time |
 | `klines_1h` | 2020-01-01 to 2026-10-31 | 59,904 bars | no missing hours |
+
+Of the 11 days with a daily difference, 10 form five pairs of equal size and opposite sign (four on
+consecutive days, one two days apart), which looks like volume attributed to a different day; the
++0.129 BTC on 2026-10-30 has no partner in the downloaded range. I could not establish the cause.
+An earlier version of the check used a tolerance loose enough to hide these differences and this
+README said the totals matched exactly; comparing in exact units showed otherwise.
 
 Fill-id gaps are 4,000 to 11,000 per day until 2026-11-15 and 280 to 1,000 per day from 2026-11-16 on.
 They never break the volume match, so they are ids without public trades. The cause of the drop is unknown.
@@ -173,6 +181,60 @@ events in sample and fails to make money out of sample.
 pays 5 bps against moves of tens of bp. H2 moves to the opposite end: a fast signal (who is aggressing
 in the trade flow) at horizons of seconds to minutes, where there are millions of samples, and checks
 whether the edge is larger than the fee.
+
+### H2: does trade-flow imbalance predict returns over seconds to minutes? **Yes, but by far less than the fee.**
+
+**Hypothesis.** When aggressive buyers dominate the recent trades, the price keeps moving up for a short
+while (and the opposite for sellers). If the effect is large enough, trading in the direction of the
+flow earns more than the cost of trading.
+
+**Data and setup.** 28 days of BTCUSDT trades (2026-10-30 to 2026-11-26, 51.9 M aggregated trades)
+turned into 1-second bars: 2.4 M samples. A bar labeled T holds trades from T-1 s to T, so all its
+features are known at T (`src/perp_research/flow.py`, look-ahead tested). Features: imbalance
+(taker buy volume - taker sell volume) / total volume over the last 1, 10, 60 and 300 s, past returns
+over the same windows, and log volume over 60 s. Target: log return of the last trade price over the next
+1, 10, 60 or 300 s. Walk-forward: the first 14 days train only, the last 14 days are 7 test blocks of
+2 days; overlapping targets are purged and there is a 300 s gap. Models: zero, AR(1) on the past return
+of the same length, linear on imbalance only, linear on all features, gradient boosting on all features
+(`HistGradientBoostingRegressor`, fitted on every 5th second). Code:
+`src/perp_research/experiments/h2_order_flow.py`; numbers in `reports/h2_order_flow.json`.
+
+**Result 1, predictability (out-of-sample R² vs the zero forecast).**
+
+| Horizon | mean \|return\| | AR(1) | linear: imbalance | linear: all | gradient boosting |
+|--------:|-------------:|------:|------------------:|------------:|------------------:|
+| 1 s | 0.5 bp | +0.28% | +0.38% | +0.48% | **+0.52%** |
+| 10 s | 2.4 bp | +0.01% | **+0.12%** | +0.12% | -0.00% |
+| 60 s | 6.1 bp | -0.06% | +0.02% | -0.10% | -0.63% |
+| 300 s | 13.8 bp | -0.08% | +0.00% | -0.14% | -1.02% |
+
+The imbalance model is positive in all 7 test blocks at 1 s and at 10 s, so the effect is real and
+stable. It is gone by 60 s. More flexible models help only at 1 s; at longer horizons gradient
+boosting fits noise and does clearly worse than predicting zero.
+
+**Result 2, edge per trade vs. the fee.** For the strongest forecasts (the top 10%, 1%, 0.1% by size,
+with thresholds set on training data) the average return in the forecast direction:
+
+![edge vs fee](reports/figures/h2_edge_vs_fee.png)
+
+The best edge of any model at any horizon is about +0.5 bp per trade (gradient boosting, 10 s, top 0.1%:
++0.45 ± 0.21 bp; imbalance, 300 s, top 1%: +0.46 ± 0.19 bp). A taker pays 5 bp to enter and 5 bp to exit,
+so the edge is at least 20 times smaller than the cost. Even the whole typical move is smaller than the
+fee: the average absolute return over 10 s is 2.4 bp. A maker paying 2 bp per side would still need
+4 bp, and would be filled mostly when the price moves against the order. The very strongest signals at
+60 and 300 s even have a negative edge (for example -1.6 ± 0.3 bp for imbalance at 60 s): after
+extreme one-sided flow the price tends to come back.
+
+Caveat: returns use the last trade price, which jumps between bid and ask. With a one-tick spread that
+bounce is about 0.02 bp, small next to the 0.1 to 0.5 bp edges, and far too small to change the decision.
+
+**Decision.** H2 is rejected as a trading strategy: order-flow imbalance does predict the next 1 to 10
+seconds, consistently across all test blocks, but the edge is 0.1 to 0.5 bp against 10 bp of costs.
+The direction of BTCUSDT is not profitably predictable with these data, at 8 hours (H1) or at seconds (H2).
+
+**What changes next.** Instead of a new signal for the same target, change the target. H3 asks how
+*large* the next moves will be (realized volatility), which matters for position sizing, risk limits and
+for a market maker's quoted spread, and is known to be far more predictable than direction.
 
 ## Repository layout
 

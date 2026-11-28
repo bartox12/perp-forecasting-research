@@ -75,3 +75,27 @@ def plot_cumulative(times: np.ndarray, paths: dict[str, np.ndarray], path: Path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)
     plt.close(fig)
+
+
+def plot_edge(results: dict, model: str, path: Path) -> None:
+    """Average return in the forecast direction for the strongest signals, against the taker round trip."""
+    horizons = [k for k in results if k.endswith("s") and k[:-1].isdigit()]
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    labels = None
+    for color, h in zip(SERIES, horizons):
+        edge = results[h]["models"][model]["edge"]
+        labels = list(edge)
+        means = [edge[k]["mean_bps"] for k in labels]
+        ax.plot(range(len(labels)), means, color=color, linewidth=1.6, marker="o", markersize=5, label=f"{h} ahead")
+    fee = results["round_trip_taker_bps"]
+    ax.axhline(fee, color=TEXT, linewidth=1, linestyle="--")
+    ax.annotate(f"taker round trip: {fee:g} bp", (0, fee), xytext=(0, 4), textcoords="offset points", fontsize=8, color=TEXT)
+    ax.axhline(0, color=TEXT_2, linewidth=0.8)
+    ax.set_xticks(range(len(labels)), [k.replace("top_", "top ").replace("pct", "%") + " of signals" for k in labels])
+    ax.set_ylabel("return in forecast direction (bp)")
+    ax.set_title(f"Edge per trade vs. fee, out of sample ({model})")
+    ax.legend(frameon=False, fontsize=8, loc="center left", bbox_to_anchor=(0, 0.55))
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
+    plt.close(fig)
