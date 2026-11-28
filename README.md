@@ -32,6 +32,9 @@ uv run python -m perp_research.experiments.h2_order_flow               # H2 -> r
 uv run python -m perp_research.experiments.h3_volatility               # H3 -> reports/h3_volatility.json, figure
 ```
 
+`notebooks/walkthrough.ipynb` presents the data checks, the evaluation framework and all three
+experiments, using the code in `src/` and the results in `reports/` (run the experiments first).
+
 ## Data
 
 Source: [Binance public data](https://data.binance.vision), USD-M futures, daily and monthly files.
@@ -314,7 +317,7 @@ regimes. The ranking of HAR and boosting at 1 hour could change with more data.
 data/        download and validation scripts (downloaded data is git-ignored)
 src/         library code (perp_research package)
 tests/       unit tests, no network needed
-notebooks/   presentation only
+notebooks/   walkthrough.ipynb: presentation of data, framework and results (no logic of its own)
 reports/     figures and tables used in this README
 ```
 
