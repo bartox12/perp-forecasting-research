@@ -28,3 +28,33 @@ def sharpe(returns: np.ndarray, periods_per_year: float) -> float:
     """Annualised Sharpe ratio of per-period returns (no risk-free rate)."""
     sd = np.std(returns, ddof=1)
     return float(np.mean(returns) / sd * np.sqrt(periods_per_year)) if sd > 0 else float("nan")
+
+
+def qlike(realized_variance: np.ndarray, forecast_variance: np.ndarray) -> np.ndarray:
+    """QLIKE loss per row: RV/F - log(RV/F) - 1. Zero for a perfect forecast.
+
+    The standard loss for variance forecasts: it ranks models correctly even
+    when the realized variance is a noisy proxy for the true one (Patton, 2011),
+    and it punishes under-prediction more than over-prediction.
+    """
+    ratio = realized_variance / forecast_variance
+    return ratio - np.log(ratio) - 1.0
+
+
+def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, lags: int) -> tuple[float, float]:
+    """Diebold-Mariano test of equal average loss. Returns (t-statistic, two-sided p-value).
+
+    t < 0 means model a has lower loss. The variance of the loss difference is
+    estimated with Newey-West weights up to `lags`, because losses of
+    neighbouring (and overlapping) forecasts are correlated.
+    """
+    from scipy.stats import norm
+
+    d = loss_a - loss_b
+    n = len(d)
+    u = d - d.mean()
+    long_run_var = u @ u / n
+    for k in range(1, lags + 1):
+        long_run_var += 2 * (1 - k / (lags + 1)) * (u[k:] @ u[:-k]) / n
+    t = d.mean() / np.sqrt(long_run_var / n)
+    return float(t), float(2 * norm.sf(abs(t)))

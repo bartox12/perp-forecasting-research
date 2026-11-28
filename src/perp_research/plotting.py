@@ -99,3 +99,22 @@ def plot_edge(results: dict, model: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path)
     plt.close(fig)
+
+
+def plot_vol_forecast(data: dict, path: Path, days: int = 4) -> None:
+    """Realized vs forecast 1-hour volatility over the first few test days (annualised is avoided: bp per hour)."""
+    ts = data["ts"]
+    keep = ts < ts[0] + np.timedelta64(days, "D")
+    to_bp = lambda log_var: np.sqrt(np.exp(log_var)) * 1e4  # log variance -> volatility in bp
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    ax.plot(ts[keep], to_bp(data["realized"][keep]), color="#b3b3b3", linewidth=1.0, label="realized")
+    for color, (name, pred) in zip(SERIES, data["forecasts"].items()):
+        ax.plot(ts[keep], to_bp(pred[keep]), color=color, linewidth=1.6, label=f"forecast: {name}")
+    ax.set_ylabel("next-hour volatility (bp)")
+    ax.set_title(f"Next-hour BTCUSDT volatility, first {days} test days (out of sample)")
+    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path)
+    plt.close(fig)

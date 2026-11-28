@@ -9,7 +9,7 @@ including the ones that failed. No result in this README is written before the c
 |---|------------|--------|
 | H1 | The funding rate predicts the next 8 h return | **closed: negative** |
 | H2 | Trade-flow imbalance predicts returns over seconds to minutes, after costs | **closed: predictable, not tradable** |
-| H3 | If direction is not predictable after costs: forecast next-period realized volatility instead | not started |
+| H3 | If direction is not predictable after costs: forecast next-period realized volatility instead | **closed: predictable; boosting edges out HAR at 5 min only** |
 
 ## Quick start
 
@@ -29,6 +29,7 @@ uv run pytest                                                          # unit te
 
 uv run python -m perp_research.experiments.h1_funding                  # H1 -> reports/h1_funding.json, figures
 uv run python -m perp_research.experiments.h2_order_flow               # H2 -> reports/h2_order_flow.json, figure
+uv run python -m perp_research.experiments.h3_volatility               # H3 -> reports/h3_volatility.json, figure
 ```
 
 ## Data
@@ -235,6 +236,69 @@ The direction of BTCUSDT is not profitably predictable with these data, at 8 hou
 **What changes next.** Instead of a new signal for the same target, change the target. H3 asks how
 *large* the next moves will be (realized volatility), which matters for position sizing, risk limits and
 for a market maker's quoted spread, and is known to be far more predictable than direction.
+
+### H3: change the target. Can we forecast how large the next moves will be? **Yes, mostly from past volatility.**
+
+**Hypothesis.** Direction is not predictable after costs (H1, H2), but the size of moves is: volatility
+clusters. A model using past volatility plus order flow, volume, open interest and time of day should
+beat the standard benchmark (HAR) for the next 5 minutes and the next hour.
+
+**Data and setup.** The same 28 days, one sample every 5 minutes (8,004 samples). Target: log realized
+variance, the sum of squared 1-second returns over the next 5 minutes or hour. Features at time T
+(`src/perp_research/volatility.py`, look-ahead tested): past realized variance over 5 min, 30 min, 1 h
+and 4 h; volume over 5 min and 1 h; absolute flow imbalance over 5 min; change in open interest over
+1 h (taken from the snapshot at least 5 minutes old, since its publication delay is unknown); time of
+day; weekend flag. Walk-forward: 14 days training only, then 7 test blocks of 2 days (4,002 test
+samples); overlapping 1 h targets are purged. Models: last value, training mean, HAR (linear on past
+5 min, 1 h and 4 h variance), linear on all features, gradient boosting, and a small neural network
+(MLP, 32 and 16 units, early stopping on a random 20% of training rows). Comparison: Diebold-Mariano
+test against HAR (Newey-West variance) and the Model Confidence Set at 10% (`arch.bootstrap.MCS`,
+block bootstrap, 2,000 replications) under two losses, squared error of log variance and QLIKE.
+Code: `src/perp_research/experiments/h3_volatility.py`; numbers in `reports/h3_volatility.json`.
+
+**Result 1, accuracy.** R² of log variance against the training mean, out of sample:
+
+| Model | 5 min ahead | DM vs HAR (t) | In MCS (sq. error / QLIKE) | 1 h ahead | DM vs HAR (t) | In MCS (sq. error / QLIKE) |
+|-------|------:|------:|:------:|------:|------:|:------:|
+| training mean | 0% | +29.9 | no / no | 0% | +12.1 | no / no |
+| last value | 81.0% | +8.6 | no / no | 74.9% | +4.9 | no / no |
+| **HAR** (benchmark) | 83.9% | – | no / yes | 78.5% | – | yes / yes |
+| linear: all features | 83.7% | +1.4 | no / yes | 76.5% | +2.0 | no / no |
+| **gradient boosting** | **84.6%** | **-3.3** | **yes / yes** | **80.0%** | -1.3 | yes / yes |
+| neural net (MLP 32-16) | 80.3% | +7.9 | no / no | 70.2% | +4.0 | no / no |
+
+Negative DM t = lower loss than HAR. Every model beats the training mean in all 7 test blocks.
+
+![volatility forecast](reports/figures/h3_vol_forecast_1h.png)
+
+What the table shows:
+- **Almost all of the predictability is persistence.** Just repeating the last 5 minutes' volatility
+  explains 81% of the variation in the next 5 minutes'. HAR, which mixes three past windows, adds 3
+  points.
+- **Gradient boosting is the only model better than HAR, and only at 5 minutes.** There it is better
+  under squared error (DM t = -3.3, p = 0.001) and is the only model in the confidence set for that
+  loss. Under QLIKE, HAR and the linear model cannot be rejected. At 1 hour the difference is not
+  significant (p = 0.18) and the confidence set keeps both. The extra features help a little and only
+  through a non-linear model.
+- **The neural network is worse than HAR** at both horizons, with 4,000 to 7,000 training rows it has
+  more to learn than the data support. Adding features to a linear model makes the 1 h forecast worse.
+- The figure shows the main limitation: forecasts follow volatility spikes with a delay instead of
+  anticipating them.
+
+**Result 2, usefulness.** If the forecast is used to set a 95% band for the next return (e.g. a risk
+limit), the band holds 92% to 94% of 5-minute returns and 90% to 91% of 1-hour returns for HAR and
+boosting, instead of 95%. Returns have fatter tails than a normal distribution with the forecast
+volatility. To really cover 95% the band needs 2.1 to 2.3 forecast sigmas at 5 minutes and 2.5 at 1 hour
+instead of 1.96.
+
+**Decision.** H3 is confirmed: volatility is forecastable out of sample (R² 80 to 85%), unlike direction.
+For a production forecast I would use HAR as the default and gradient boosting only for the 5-minute
+horizon, where it is significantly better; the improvement (0.7 R² points) is small, so the simpler
+model is a reasonable choice if it needs to be explained or maintained. Any risk band built on it needs
+a fat-tail multiplier (about 2.2 to 2.5 instead of 1.96).
+
+**Caveat.** 28 days is a short sample: the test half (2026-11-13 to 11-26) contains only a few volatility
+regimes. The ranking of HAR and boosting at 1 hour could change with more data.
 
 ## Repository layout
 

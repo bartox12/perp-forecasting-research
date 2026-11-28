@@ -66,3 +66,23 @@ def test_metrics():
     assert oos_r2(y, np.zeros(4), np.zeros(4)) == 0.0
     assert hit_rate(y, np.array([1.0, 1.0, 1.0, -1.0])) == 0.75
     assert sharpe(np.array([0.01, 0.03, 0.01, 0.03]), periods_per_year=4) == pytest.approx(0.02 / np.std([0.01, 0.03, 0.01, 0.03], ddof=1) * 2)
+
+
+def test_qlike_is_zero_for_perfect_forecast_and_asymmetric():
+    from perp_research.metrics import qlike
+
+    rv = np.array([1.0, 2.0])
+    np.testing.assert_allclose(qlike(rv, rv), [0.0, 0.0])
+    assert qlike(np.array([2.0]), np.array([1.0]))[0] > qlike(np.array([1.0]), np.array([2.0]))[0]
+
+
+def test_diebold_mariano_detects_a_clearly_better_model():
+    from perp_research.metrics import diebold_mariano
+
+    rng = np.random.default_rng(0)
+    worse = rng.normal(1.0, 0.1, 2000)
+    better = worse - 0.05 + rng.normal(0, 0.05, 2000)
+    t, p = diebold_mariano(better, worse, lags=5)
+    assert t < -10 and p < 1e-6
+    t_same, p_same = diebold_mariano(worse, worse + rng.normal(0, 0.05, 2000), lags=5)
+    assert p_same > 0.01
