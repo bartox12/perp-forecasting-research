@@ -58,3 +58,34 @@ def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, lags: int) -> tuple[
         long_run_var += 2 * (1 - k / (lags + 1)) * (u[k:] @ u[:-k]) / n
     t = d.mean() / np.sqrt(long_run_var / n)
     return float(t), float(2 * norm.sf(abs(t)))
+
+
+EULER_GAMMA = 0.5772156649015329
+
+
+def probabilistic_sharpe(returns: np.ndarray, benchmark_sr: float = 0.0) -> float:
+    """Probability that the true per-period Sharpe ratio exceeds `benchmark_sr` (Bailey & Lopez de Prado).
+
+    Corrects the usual standard error for sample length, skewness and fat tails:
+    a strategy with rare big losses needs a higher Sharpe to be convincing.
+    """
+    from scipy.stats import kurtosis, norm, skew
+
+    sr = returns.mean() / returns.std(ddof=1)
+    g3, g4 = skew(returns), kurtosis(returns, fisher=False)  # g4 = 3 for a normal distribution
+    denom = np.sqrt(1 - g3 * sr + (g4 - 1) / 4 * sr**2)
+    return float(norm.cdf((sr - benchmark_sr) * np.sqrt(len(returns) - 1) / denom))
+
+
+def expected_max_sharpe(trial_sharpes: np.ndarray) -> float:
+    """Sharpe ratio (per period) the best of N trials reaches by luck alone when all true Sharpes are 0."""
+    from scipy.stats import norm
+
+    n = len(trial_sharpes)
+    sd = np.std(trial_sharpes, ddof=1)
+    return float(sd * ((1 - EULER_GAMMA) * norm.ppf(1 - 1 / n) + EULER_GAMMA * norm.ppf(1 - 1 / (n * np.e))))
+
+
+def deflated_sharpe(best_returns: np.ndarray, trial_sharpes: np.ndarray) -> float:
+    """Deflated Sharpe Ratio: probabilistic Sharpe of the chosen strategy against the luck benchmark of N trials."""
+    return probabilistic_sharpe(best_returns, expected_max_sharpe(trial_sharpes))

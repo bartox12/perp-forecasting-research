@@ -100,7 +100,7 @@ Every experiment goes through the same code in `src/perp_research/`:
 | `leakage.assert_no_lookahead` | Computes features on all data and on data cut at time c; rows up to c must be identical | catches `shift(-1)`, centered windows, full-sample normalisation. Tested on three deliberately leaky features |
 | `baselines` | zero, training mean, last value, AR(p) | a model that does not beat these is a negative result |
 | `costs` | taker fee 5 bps (Binance regular user), half spread, fixed slippage, funding payments | results are reported gross and net |
-| `metrics` | out-of-sample R² against a benchmark, hit rate, annualised Sharpe | |
+| `metrics` | out-of-sample R² against a benchmark, hit rate, Sharpe, QLIKE, Diebold-Mariano test, probabilistic and Deflated Sharpe Ratio | comparing several models or strategies on the same data needs a correction for the number of tries |
 
 **Spread assumption.** The BTCUSDT price grid is 0.1 USDT: 51,913,265 of 51,913,308 trades in the 28 days
 are on it (the other 43, all of tiny size, happened within two minutes on 2026-11-21). A one-tick spread
@@ -172,6 +172,14 @@ What the table shows:
 - The extreme-funding rule is mostly "buy when funding turns negative". It is in the market 10% of the
   time and ends with +0.13 log return over 3.4 years; with a Sharpe of 0.31 over 3.4 years (standard
   error of a Sharpe estimate is about 1/sqrt(years) = 0.54) it is not distinguishable from zero.
+
+**Result 4, correcting for the number of trials.** Five funding-based strategies were tried (AR(1),
+both linear models, both rules). The best one by net Sharpe is "linear: funding" (0.64 per year).
+Picking the best of five strategies whose true Sharpe is zero would give about 0.62 by luck alone,
+given how much their Sharpe ratios differ. The Deflated Sharpe Ratio (Bailey and López de Prado: the
+probability that the true Sharpe beats that luck level, corrected for sample length, skewness and fat
+tails) is **0.51**, a coin flip. Even without the correction, the probability that its true Sharpe is
+above zero is 0.88, below the usual 0.95, and the probability that it beats buy-and-hold is 0.29.
 
 **Decision.** H1 is rejected. Funding does not forecast the 8 h BTCUSDT return out of sample, and no
 funding-based strategy beats buy-and-hold after costs. "Always long" earning 0.75 is the 2023-2026 bull
@@ -312,8 +320,19 @@ reports/     figures and tables used in this README
 
 ## Limitations and next steps
 
-*To be filled in.*
+- **One instrument, short tick-data sample.** Everything is BTCUSDT. H2 and H3 use 28 days, so the
+  test halves cover two weeks and few market regimes. H1 has 6.8 years, but its test half (2023-2026)
+  is mostly a rising market.
+- **No order book.** Without bid/ask quotes, prices are last-trade prices and the spread is assumed to
+  be one tick. For BTCUSDT this is small next to the 5 bp fee, but it would not hold for less liquid
+  contracts.
+- **Simple cost model.** Fixed taker fee, one-tick spread, no market impact. All strategies here are
+  rejected even before impact, so a better model would only make them worse; it would matter for a
+  strategy that passed.
+- **Maker execution not tested.** H2's edge (0.1 to 0.5 bp) is below even a maker's 4 bp round trip,
+  but whether order-flow signals help a market maker decide when to quote is a different question
+  (queue position, adverse selection). That needs order book data.
+- **Next steps:** repeat H2 and H3 on more months and more contracts (ETH, SOL); add a fat-tailed
+  (Student t) distribution to the volatility forecast so the 95% band holds; test whether the
+  volatility forecast improves a volatility-targeted position.
 
-## Use of AI
-
-*To be filled in honestly: what was done by an AI assistant and what by me.*

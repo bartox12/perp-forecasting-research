@@ -28,7 +28,7 @@ from perp_research.plotting import plot_buckets, plot_cumulative
 from perp_research import baselines
 from perp_research.costs import CostModel, strategy_returns
 from perp_research.funding import FEATURES, build_samples, load_base
-from perp_research.metrics import hit_rate, oos_r2, sharpe
+from perp_research.metrics import deflated_sharpe, expected_max_sharpe, hit_rate, oos_r2, probabilistic_sharpe, sharpe
 from perp_research.validation import walk_forward
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -130,7 +130,7 @@ def main() -> None:
     next_funding = samples["next_funding"].to_numpy()[test]
     fee_only = CostModel()  # 5 bps per unit traded; spread is ~0.008 bps (see README)
 
-    forecasts, trading, net_paths = {}, {}, {}
+    forecasts, trading, net_paths, net_returns = {}, {}, {}, {}
     for name, p in preds.items():
         forecasts[name] = {
             "oos_r2_vs_zero_pct": 100 * oos_r2(y_test, p[test], np.zeros(len(test))),
@@ -142,6 +142,7 @@ def main() -> None:
     for name, pos in positions.items():
         r = strategy_returns(pos, asset_return, fee_only, next_funding)
         net_paths[name] = np.cumsum(np.log1p(r.net))
+        net_returns[name] = r.net
         trading[name] = {
             "sharpe_gross": sharpe(r.gross, PERIODS_PER_YEAR),
             "sharpe_after_fees": sharpe(r.gross - r.trading_cost, PERIODS_PER_YEAR),
@@ -155,6 +156,21 @@ def main() -> None:
             "share_short": float((pos < 0).mean()),
         }
 
+    # Deflated Sharpe: the funding-based strategies we tried are the trials ("always long"
+    # and "train mean", which is the same position, are the benchmark, not trials).
+    trials = [n for n in net_returns if n not in ("always long", "train mean")]
+    trial_sr = np.array([net_returns[n].mean() / net_returns[n].std(ddof=1) for n in trials])
+    best = trials[int(np.argmax(trial_sr))]
+    multiple_testing = {
+        "trials": trials,
+        "best_trial": best,
+        "best_sharpe_annual": float(trial_sr.max() * np.sqrt(PERIODS_PER_YEAR)),
+        "luck_benchmark_sharpe_annual": float(expected_max_sharpe(trial_sr) * np.sqrt(PERIODS_PER_YEAR)),
+        "psr_vs_zero": probabilistic_sharpe(net_returns[best]),
+        "deflated_sharpe": deflated_sharpe(net_returns[best], trial_sr),
+        "psr_vs_always_long": probabilistic_sharpe(net_returns[best] - net_returns["always long"]),
+    }
+
     results = {
         "samples": samples.height,
         "sample_range": [str(samples["ts"].min()), str(samples["ts"].max())],
@@ -167,6 +183,7 @@ def main() -> None:
         "describe": describe(samples),
         "forecasts": forecasts,
         "trading": trading,
+        "multiple_testing": multiple_testing,
     }
     figures = ROOT / "reports" / "figures"
     plot_buckets(results["describe"]["buckets"], figures / "h1_funding_buckets.png")

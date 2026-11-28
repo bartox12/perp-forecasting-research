@@ -248,5 +248,20 @@
       "share_long": 0.09304812834224599,
       "share_short": 0.014171122994652407
     }
+  },
+  "multiple_testing": {
+    "trials": [
+      "AR(1) on returns",
+      "linear: funding",
+      "linear: all features",
+      "rule: short if funding > 0",
+      "rule: trade only extreme funding"
+    ],
+    "best_trial": "linear: funding",
+    "best_sharpe_annual": 0.6358954156449276,
+    "luck_benchmark_sharpe_annual": 0.6238344612271719,
+    "psr_vs_zero": 0.8803959055892697,
+    "deflated_sharpe": 0.5089050162598618,
+    "psr_vs_always_long": 0.28504503915340795
   }
 }

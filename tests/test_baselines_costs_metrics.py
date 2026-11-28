@@ -86,3 +86,22 @@ def test_diebold_mariano_detects_a_clearly_better_model():
     assert t < -10 and p < 1e-6
     t_same, p_same = diebold_mariano(worse, worse + rng.normal(0, 0.05, 2000), lags=5)
     assert p_same > 0.01
+
+
+def test_deflated_sharpe_penalises_many_trials():
+    from perp_research.metrics import deflated_sharpe, expected_max_sharpe, probabilistic_sharpe
+
+    rng = np.random.default_rng(0)
+    good = rng.normal(0.1, 1.0, 2000)  # per-period Sharpe about 0.1, about 4.5 standard errors
+    assert probabilistic_sharpe(good) > 0.95
+    few = np.array([0.05, 0.0, -0.01])
+    many = rng.normal(0.0, 0.03, 100)
+    assert expected_max_sharpe(many) > expected_max_sharpe(few)
+    assert deflated_sharpe(good, many) < probabilistic_sharpe(good)
+
+
+def test_pure_noise_is_not_significant():
+    from perp_research.metrics import probabilistic_sharpe
+
+    noise = np.random.default_rng(1).normal(0.0, 1.0, 3000)
+    assert 0.05 < probabilistic_sharpe(noise) < 0.95
