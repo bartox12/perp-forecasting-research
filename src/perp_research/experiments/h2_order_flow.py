@@ -27,7 +27,6 @@ import numpy as np
 import polars as pl
 from sklearn.ensemble import HistGradientBoostingRegressor
 
-from perp_research import baselines
 from perp_research.costs import BINANCE_TAKER_FEE_BPS
 from perp_research.flow import HORIZONS, build_bars, feature_names, make_features, make_outcomes
 from perp_research.metrics import hit_rate, oos_r2
@@ -107,7 +106,6 @@ def run_horizon(samples: pl.DataFrame, h: int) -> dict:
         result = {
             "oos_r2_vs_zero_pct": 100 * oos_r2(y[test], pred[test], np.zeros(len(test))),
             "r2_by_fold_pct": [100 * oos_r2(y[f.test], pred[f.test], np.zeros(len(f.test))) for f in folds],
-            "seconds": round(time.time() - t0, 1),
         }
         if name != "zero":
             result["hit_rate"] = hit_rate(y[test], pred[test])
@@ -121,7 +119,8 @@ def run_horizon(samples: pl.DataFrame, h: int) -> dict:
                     "se_bps": float(e.std(ddof=1) / np.sqrt(len(e)) * BPS) if len(e) > 1 else None,
                 }
         out[name] = result
-        print(f"  h={h:>3}s {name:<34} OOS R2 {result['oos_r2_vs_zero_pct']:+.3f}%  ({result['seconds']}s)", flush=True)
+        seconds = time.time() - t0  # printed only: run time in the results file would make reruns differ
+        print(f"  h={h:>3}s {name:<34} OOS R2 {result['oos_r2_vs_zero_pct']:+.3f}%  ({seconds:.1f}s)", flush=True)
     return {
         "samples": len(y),
         "test_samples": len(test),
