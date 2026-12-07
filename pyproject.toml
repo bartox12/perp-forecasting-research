@@ -18,6 +18,7 @@ dependencies = [
 dev = [
     "ipykernel>=7.4.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [build-system]
@@ -29,3 +30,11 @@ module-name = "perp_research"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+# pycodestyle errors, pyflakes, import order, bugbear (likely bugs), pyupgrade
+select = ["E", "F", "I", "B", "UP"]

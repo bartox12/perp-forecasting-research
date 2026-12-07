@@ -122,7 +122,9 @@ def run_horizon(samples: pl.DataFrame, name: str, h: int) -> tuple[dict, dict]:
     lags = max(1, h // 300)  # overlapping 1 h targets: 12 neighbours share data
     block = max(12, 2 * lags)
 
-    results = {"samples": len(y), "test_samples": len(test), "test_start": str(samples["ts"][int(test[0])]), "models": {}}
+    results = {
+        "samples": len(y), "test_samples": len(test), "test_start": str(samples["ts"][int(test[0])]), "models": {},
+    }
     for m in models:
         if m == "HAR (5m, 1h, 4h)":
             dm_t, dm_p = None, None  # the benchmark itself
@@ -145,13 +147,15 @@ def run_horizon(samples: pl.DataFrame, name: str, h: int) -> tuple[dict, dict]:
         }
     for loss_name, losses in [("mse_log", sq_loss), ("qlike", ql_loss)]:
         names = list(losses)
-        mcs = MCS(np.column_stack([losses[m] for m in names]), size=MCS_SIZE, reps=2000, block_size=block, method="r", seed=SEED)
+        loss_matrix = np.column_stack([losses[m] for m in names])
+        mcs = MCS(loss_matrix, size=MCS_SIZE, reps=2000, block_size=block, method="r", seed=SEED)
         mcs.compute()
         pvalues = mcs.pvalues["Pvalue"].to_dict()
         for i, m in enumerate(names):
             results["models"][m][f"mcs_{loss_name}_pvalue"] = float(pvalues[i])
             results["models"][m][f"in_mcs_{loss_name}"] = i in mcs.included
-    plot_data = {"ts": ts[test], "realized": y[test], "forecasts": {m: preds[m][test] for m in ("HAR (5m, 1h, 4h)", "gradient boosting")}}
+    shown = ("HAR (5m, 1h, 4h)", "gradient boosting")
+    plot_data = {"ts": ts[test], "realized": y[test], "forecasts": {m: preds[m][test] for m in shown}}
     return results, plot_data
 
 

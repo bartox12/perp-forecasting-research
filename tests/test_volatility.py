@@ -24,9 +24,11 @@ def fake_frame() -> pl.DataFrame:
             "sell_volume": rng.exponential(1.0, N),
         }
     )
-    metrics = pl.DataFrame(
-        {"ts": [T0 + timedelta(minutes=5 * i) for i in range(N // 300 + 1)], "sum_open_interest": 9e4 + np.arange(N // 300 + 1.0)}
-    )
+    n_snapshots = N // 300 + 1
+    metrics = pl.DataFrame({
+        "ts": [T0 + timedelta(minutes=5 * i) for i in range(n_snapshots)],
+        "sum_open_interest": 9e4 + np.arange(float(n_snapshots)),
+    })
     return add_open_interest(bars, metrics)
 
 

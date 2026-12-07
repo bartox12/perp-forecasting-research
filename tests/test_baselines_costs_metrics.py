@@ -65,7 +65,8 @@ def test_metrics():
     assert oos_r2(y, y, np.zeros(4)) == 1.0
     assert oos_r2(y, np.zeros(4), np.zeros(4)) == 0.0
     assert hit_rate(y, np.array([1.0, 1.0, 1.0, -1.0])) == 0.75
-    assert sharpe(np.array([0.01, 0.03, 0.01, 0.03]), periods_per_year=4) == pytest.approx(0.02 / np.std([0.01, 0.03, 0.01, 0.03], ddof=1) * 2)
+    r = np.array([0.01, 0.03, 0.01, 0.03])
+    assert sharpe(r, periods_per_year=4) == pytest.approx(0.02 / np.std(r, ddof=1) * 2)
 
 
 def test_qlike_is_zero_for_perfect_forecast_and_asymmetric():

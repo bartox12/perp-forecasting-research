@@ -23,12 +23,11 @@ import numpy as np
 import polars as pl
 import statsmodels.api as sm
 
-from perp_research.plotting import plot_buckets, plot_cumulative
-
 from perp_research import baselines
 from perp_research.costs import CostModel, strategy_returns
 from perp_research.funding import FEATURES, build_samples, load_base
 from perp_research.metrics import deflated_sharpe, expected_max_sharpe, hit_rate, oos_r2, probabilistic_sharpe, sharpe
+from perp_research.plotting import plot_buckets, plot_cumulative
 from perp_research.validation import walk_forward
 
 ROOT = Path(__file__).resolve().parents[3]

@@ -124,7 +124,7 @@ def query_one_row(con: duckdb.DuckDBPyConnection, sql: str, params: dict | None 
     """Run a query that returns a single row and give it back as {column: value}."""
     cursor = con.execute(sql, params or {})
     names = [column[0] for column in cursor.description]
-    return dict(zip(names, cursor.fetchone()))
+    return dict(zip(names, cursor.fetchone(), strict=True))
 
 
 def check_day(symbol: str, day: date, verbose: bool) -> int:
@@ -166,7 +166,8 @@ def check_day(symbol: str, day: date, verbose: bool) -> int:
     # Daily totals: equal to within one part per million of the day's volume.
     # A dropped trade is caught separately by the agg_trade_id gap check.
     allowed = DAILY_TOLERANCE * t["kline_volume"]
-    for label, k, tr in [("volume", "kline_volume", "trade_volume"), ("taker-buy volume", "kline_taker_buy", "trade_taker_buy")]:
+    pairs = [("volume", "kline_volume", "trade_volume"), ("taker-buy volume", "kline_taker_buy", "trade_taker_buy")]
+    for label, k, tr in pairs:
         diff = t[k] - t[tr]
         check(f"daily {label} matches klines within 1 ppm", abs(diff) <= allowed,
               f"klines - trades = {diff / 1000:+.3f} BTC (allowed {allowed / 1000:.3f})")
@@ -182,8 +183,9 @@ def check_day(symbol: str, day: date, verbose: bool) -> int:
     if verbose or failures:
         print("\n".join(lines) + "\n")
     else:
+        daily_diff_btc = (t["kline_volume"] - t["trade_volume"]) / 1000
         print(f"{day}  PASS  {summary['n_agg_trades']:>9,} agg trades  "
-              f"{summary['volume_base']:>11,.1f} BTC  daily diff {(t['kline_volume'] - t['trade_volume']) / 1000:+.3f} BTC  "
+              f"{summary['volume_base']:>11,.1f} BTC  daily diff {daily_diff_btc:+.3f} BTC  "
               f"fill-id gaps {fill_gaps:>5}  shifted {shifted_pct:.4f}%")
     return failures
 

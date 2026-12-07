@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+NO_GAP = np.timedelta64(0, "s")
+
 
 @dataclass(frozen=True)
 class Fold:
@@ -34,7 +36,7 @@ def walk_forward(
     label_end: np.ndarray,
     n_folds: int,
     first_test_fraction: float = 0.5,
-    gap: np.timedelta64 = np.timedelta64(0, "s"),
+    gap: np.timedelta64 = NO_GAP,
 ) -> list[Fold]:
     """Split sorted samples into `n_folds` test blocks covering the last part of the data.
 
