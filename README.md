@@ -1,5 +1,7 @@
 # Perp Forecasting Research
 
+[![tests](https://github.com/bartox12/perp-forecasting-research/actions/workflows/tests.yml/badge.svg)](https://github.com/bartox12/perp-forecasting-research/actions/workflows/tests.yml)
+
 **Do funding rates and order flow predict short-term returns on crypto perpetual futures? An experiment journal.**
 
 Each experiment is written up as *hypothesis → data and setup → result (with numbers) → decision*,
@@ -13,25 +15,23 @@ including the ones that failed. No result in this README is written before the c
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/). Downloads about 1 GB.
+Requires [uv](https://docs.astral.sh/uv/) and `make`. One command downloads the data (about 1 GB the first
+time), checks it, runs the linter and the tests, and reruns all three experiments:
 
 ```bash
-uv sync                                                        # install pinned dependencies
-
-# 4 weeks of tick data: trades, 1-minute bars, 5-minute open interest
-uv run python data/download.py --start 2026-10-30 --end 2026-11-26 --datasets aggTrades klines metrics
-# years of funding history and hourly bars (monthly files)
-uv run python data/download.py --start 2020-01-01 --end 2026-10-31 --datasets fundingRate klines_1h
-
-uv run python data/check_data.py --start 2026-10-30 --end 2026-11-26   # trades vs klines, per day
-uv run python data/check_coverage.py                                   # gaps in funding, 1h bars, metrics
-uv run pytest                                                          # unit tests
-
-uv run python -m perp_research.experiments.h1_funding                  # H1 -> reports/h1_funding.json, figures
-uv run python -m perp_research.experiments.h2_order_flow               # H2 -> reports/h2_order_flow.json, figure
-uv run python -m perp_research.experiments.h3_volatility               # H3 -> reports/h3_volatility.json, figure
+make all
 ```
 
+Or step by step:
+
+```bash
+make data          # Binance files -> data/parquet/ (checksums verified)
+make check         # trades vs klines per day; gaps in funding, 1h bars, metrics
+make lint test     # ruff, pytest (no data needed)
+make experiments   # H1-H3 -> reports/*.json and reports/figures/
+```
+
+Results are deterministic: rerunning the experiments reproduces `reports/` byte for byte.
 `notebooks/walkthrough.ipynb` presents the data checks, the evaluation framework and all three
 experiments, using the code in `src/` and the results in `reports/` (run the experiments first).
 
